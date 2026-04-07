@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { build as tsdownBuild } from "tsdown";
@@ -6,50 +6,29 @@ import { build as tsdownBuild } from "tsdown";
 const OUTPUT_DIRECTORY = "lib";
 
 function cleanup() {
-  const resolved = path.resolve(OUTPUT_DIRECTORY);
-  if (existsSync(resolved)) {
-    rmSync(resolved, { force: true, recursive: true });
-  }
+  rmSync(path.resolve(OUTPUT_DIRECTORY), { force: true, recursive: true });
 }
 
 function collectExternalPackages() {
   const packageJson = JSON.parse(readFileSync("package.json", "utf8"));
-  return [...Object.keys(packageJson.dependencies ?? {}), ...Object.keys(packageJson.peerDependencies ?? {})];
+  return [...Object.keys(packageJson.dependencies), ...Object.keys(packageJson.peerDependencies)];
 }
 
 function collectEntries() {
   const entries = [
-    {
-      key: "index",
-      path: "src/index.ts",
-    },
+    { key: "index", path: "src/index.ts" },
+    { key: "facade", path: "src/facade/index.ts" },
   ];
-
-  if (existsSync("src/facade/index.ts")) {
-    entries.push({
-      key: "facade",
-      path: "src/facade/index.ts",
-    });
-  }
-
   const localeDirectory = "src/locale";
-  if (!existsSync(localeDirectory)) {
-    return entries;
-  }
+  const localeEntries = readdirSync(localeDirectory, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".ts") && entry.name.includes("-"))
+    .sort((left, right) => left.name.localeCompare(right.name))
+    .map(({ name }) => ({
+      key: `locale/${name.replace(/\.ts$/, "")}`,
+      path: path.join(localeDirectory, name),
+    }));
 
-  for (const fileName of readdirSync(localeDirectory).sort((left, right) => left.localeCompare(right))) {
-    const fullPath = path.join(localeDirectory, fileName);
-    if (statSync(fullPath).isDirectory() || !fileName.endsWith(".ts") || !fileName.includes("-")) {
-      continue;
-    }
-
-    entries.push({
-      key: `locale/${fileName.replace(/\.ts$/, "")}`,
-      path: fullPath,
-    });
-  }
-
-  return entries;
+  return [...entries, ...localeEntries];
 }
 
 async function buildProject(args) {
@@ -91,13 +70,13 @@ async function buildProject(args) {
 async function main() {
   const [command, ...args] = process.argv.slice(2);
 
-  if (!command || command === "build") {
-    await buildProject(args);
+  if (command !== "build") {
+    process.stderr.write("Usage: node ./scripts/build.mjs build [--cleanup]\n");
+    process.exitCode = 1;
     return;
   }
 
-  process.stderr.write(`Unknown command: ${command}\n`);
-  process.exitCode = 1;
+  await buildProject(args);
 }
 
 main().catch((error) => {
